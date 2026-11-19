@@ -330,6 +330,8 @@ Contexto: Desktop **2.2.1** solo carga plugins con la forma V2 (`export default 
 | H18 | 69-72 | Nov 3-6 | 172.06 Hz (Corona) | **GUIONES ✓ 2026-10-13** — Onda 6 pos 4-7 — pendiente grabación → meditar-h18 → render |
 | H19 | 73-76 | Nov 7-10 | 194.18 Hz (Raíz) | **GUIONES ✓ 2026-10-13** — Onda 6 pos 8-11 — pendiente grabación → meditar-h19 → render |
 | H20 | 77-80 | Nov 11-14 | 126.22 Hz (Plexo) | **GUIONES ✓ 2026-10-13** — cierra Onda 6 (kin 78) / abre Onda 7 Tormenta (kin 79) — pendiente grabación → meditar-h20 → render |
+| H21 | 81-84 | Nov 16-19 | 136.10 Hz (Corazón) | **RE-RENDER CANÓNICO OK 2026-11-19** — `remotion-poc/out/meditacion-h21.mp4` (160MB, gate video 330.17s / audio 330.00s PASS, Δ0.17s). Audio canónico `_reuso-H21/mix-H21-A.wav` (330s). **Publicación anterior ERRÓNEA (frame estático, DNR 61) borrada de YouTube/IG/TikTok; LinkedIn/Facebook nunca tuvieron post.** Pendiente: comprimir CRF26 → Cloudinary → YouTube → Buffer 4/4 |
+| H22 | 85-88 | Nov 20-23 | 141.27 Hz (Garganta) | **RE-RENDER CANÓNICO OK 2026-11-19** — `remotion-poc/out/meditacion-h22.mp4` (165MB, gate video 330.17s / audio 330.00s PASS, Δ0.17s). Audio canónico `_reuso-H22/mix-H22-A.wav` (330s). **Publicación anterior ERRÓNEA borrada de YT/IG/TikTok; post Buffer LinkedIn `6afb0f31ff577551c742c3db` (sent) NO se puede borrar vía API → borrar manual en LinkedIn; Facebook nunca se creó (Reels ≤90s).** Debe publicarse junto al kin Serpiente Resonante (2026-11-19, kin 85). Pendiente: comprimir → Cloudinary → YouTube → Buffer |
 
 ### Issues abiertos
 
