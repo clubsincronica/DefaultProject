@@ -9,13 +9,16 @@
  * un HTML autocontenido (tema oscuro) + un array de lineas de resumen.
  *
  * Uso (CLI):
- *   node scripts/briefing.js [--json] [--no-email] [--no-toast] [--no-browser] [--test-email]
+ *   node scripts/briefing.js [--json] [--force] [--no-email] [--no-toast]
+ *                            [--no-browser] [--test-email] [YYYY-MM-DD]
  *
  * Flags:
  *   --json         Devuelve el resumen JSON por stdout en vez de escribir HTML
- *                  (modo salida pura: NO envia email)
+ *                  (modo salida pura: NO envia email, IGNORA el cache)
+ *   --force        Ignora el cache diario y regenera el briefing (Task 7)
  *   --no-email     No enviar el email del briefing
- *   --test-email   Fuerza un envio de email real (para verificacion manual)
+ *   --test-email   Fuerza un envio de email real (para verificacion manual);
+ *                  IGNORA el cache (no lo lee ni lo escribe)
  *   --no-toast     No mostrar el toast de Windows del briefing
  *   --no-browser   (aceptado; el preview lo hace el plugin — Task 5)
  *
@@ -23,10 +26,26 @@
  * (C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html en Windows)
  * e imprime un resumen JSON por stdout (incluye emailSent y toastShown).
  *
+ * Cache diario (Task 7): en modo default, si ~/.briefing-cache.json tiene la
+ * MISMA fecha que el run, no regenera (sin HTML, sin email, sin toast) e
+ * imprime {fecha, cached:true} con exit 0. Tras un run exitoso se escribe
+ * {fecha, generatedAt} (aunque emailSent sea false: 1 briefing/dia; para
+ * reintentar email, usar --force). Cache corrupto/ausente = sin cache
+ * (regenera, nunca lanza). Path del cache: opts.cachePath o la env var
+ * BRIEFING_CACHE_PATH (aislamiento en tests) o ~/.briefing-cache.json.
+ *
  * API:
  *   generateBriefing(fecha?, opts?) -> { html, lines }
  *     fecha  : 'YYYY-MM-DD' (default: hoy)
  *     opts   : { root }  (default: raiz del repo, dos niveles arriba de scripts/)
+ *   runDefault(flags?, opts?) -> object (Task 7)
+ *     Modo default del CLI (HTML + email + toast + cache). Devuelve el resumen
+ *     para stdout, o {fecha, cached:true} si el cache de hoy ya existe.
+ *     flags  : { fecha, force, noEmail, noToast, testEmail }
+ *     opts   : { root, cachePath, htmlPath, email }
+ *       cachePath : default ~/.briefing-cache.json (o env BRIEFING_CACHE_PATH)
+ *       htmlPath  : default %TEMP%\opencode\briefing.html
+ *       email     : opts para sendEmail (tests: scriptPath inexistente)
  *   sendEmail(html, fecha, opts?) -> boolean
  *     Llama a scripts/enviar-email.py via spawnSync. Devuelve false en
  *     cualquier fallo (Python ausente, script inexistente, exit != 0).
@@ -60,6 +79,11 @@ const MAX_LINES = 5; // maximo de lineas de resumen (toast)
 // Brief: HTML por defecto en C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html
 const OUTPUT_DIR = path.join(os.tmpdir(), 'opencode');
 const DEFAULT_HTML_PATH = path.join(OUTPUT_DIR, 'briefing.html');
+
+// Cache diario (Task 7): evita re-ejecutar el briefing en la misma fecha.
+// Path por defecto: ~/.briefing-cache.json. Los tests lo aislarian con
+// opts.cachePath o la env var BRIEFING_CACHE_PATH (nunca el real).
+const DEFAULT_CACHE_PATH = path.join(os.homedir(), '.briefing-cache.json');
 
 // Email: script Python y destinatario por defecto (el propio Alquimista)
 const EMAIL_SCRIPT = path.join(__dirname, 'enviar-email.py');
@@ -100,6 +124,35 @@ function safeReadText(filePath) {
     return fs.readFileSync(filePath, 'utf8');
   } catch {
     return null;
+  }
+}
+
+/**
+ * Lee el cache diario (Task 7). Devuelve el objeto {fecha, generatedAt} o
+ * null si el archivo no existe, esta corrupto o no trae un campo fecha
+ * valido. NUNCA lanza excepciones: cache ilegible = sin cache.
+ */
+function readCache(cachePath) {
+  try {
+    const raw = fs.readFileSync(cachePath, 'utf8');
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || typeof data.fecha !== 'string') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Escribe el cache diario {fecha, generatedAt} (Task 7). Best-effort:
+ * NUNCA lanza — un cache no escribible no debe tumbar el briefing.
+ */
+function writeCache(cachePath, fecha, generatedAt) {
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify({ fecha, generatedAt }, null, 2), 'utf8');
+  } catch {
+    /* best-effort */
   }
 }
 
@@ -756,12 +809,91 @@ export function showToast(lines, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Modo default + cache diario (Task 7)
+// ---------------------------------------------------------------------------
+
+/**
+ * Corre el modo default del CLI en memoria: escribe el HTML, envia email
+ * (salvo --no-email), muestra toast (salvo --no-toast) y gestiona el cache
+ * diario. Devuelve el resumen que el CLI imprime por stdout.
+ *
+ * Semantica del cache (Task 7):
+ * - Solo el modo default real usa el cache. --force y --test-email lo
+ *   ignoran (siempre regeneran); --json ni llega aca (nunca lo toca).
+ * - cache.fecha === fecha del run -> NO regenera: devuelve
+ *   {fecha, cached:true} sin escribir HTML, sin email y sin toast.
+ * - Tras un run exitoso se escribe {fecha, generatedAt} aunque emailSent
+ *   sea false (decision del brief: 1 briefing/dia; para reintentar email,
+ *   usar --force).
+ * - --test-email es verificacion explicita: no lee ni escribe el cache.
+ * - Cache corrupto/ausente = sin cache (regenera). NUNCA lanza.
+ *
+ * @param {object} [flags] - { fecha, force, noEmail, noToast, testEmail }
+ * @param {object} [opts]  - { root, cachePath, htmlPath, email }
+ *   cachePath : default ~/.briefing-cache.json (o env BRIEFING_CACHE_PATH)
+ *   htmlPath  : default %TEMP%\opencode\briefing.html
+ *   email     : opts para sendEmail (tests: scriptPath inexistente)
+ * @returns {object} resumen JSON, o {fecha, cached:true} si venia de cache.
+ */
+export function runDefault(flags = {}, opts = {}) {
+  const root = opts.root || REPO_ROOT;
+  const cachePath = opts.cachePath || process.env.BRIEFING_CACHE_PATH || DEFAULT_CACHE_PATH;
+  const htmlPath = opts.htmlPath || DEFAULT_HTML_PATH;
+  const fecha = flags.fecha || todayISO();
+
+  // 1. Cache diario: si ya se genero esta fecha, no regenerar.
+  //    --force y --test-email ignoran el cache.
+  if (!flags.force && !flags.testEmail) {
+    const cache = readCache(cachePath);
+    if (cache && cache.fecha === fecha) {
+      return { fecha, cached: true };
+    }
+  }
+
+  // 2. Generar briefing (nunca lanza por datos faltantes)
+  const { html, lines } = generateBriefing(flags.fecha || undefined, { root });
+
+  // 3. Escribir HTML
+  fs.mkdirSync(path.dirname(htmlPath), { recursive: true });
+  fs.writeFileSync(htmlPath, html, 'utf8');
+
+  // 4. Email: --test-email fuerza el envio aunque este --no-email.
+  //    sendEmail nunca lanza: el briefing sigue aunque falle.
+  let emailSent = false;
+  if (!flags.noEmail || flags.testEmail) {
+    emailSent = sendEmail(html, fecha, opts.email || {});
+  }
+
+  // 5. Toast de Windows: best-effort, showToast nunca lanza.
+  const toastShown = flags.noToast ? false : showToast(lines);
+
+  const generatedAt = new Date().toISOString();
+
+  // 6. Cache diario: se escribe aunque emailSent sea false (decision del
+  //    brief: 1 briefing/dia; para reintentar email, --force). --test-email
+  //    no escribe: es verificacion, no el run diario.
+  if (!flags.testEmail) {
+    writeCache(cachePath, fecha, generatedAt);
+  }
+
+  return {
+    fecha,
+    htmlPath,
+    lines,
+    emailSent,
+    toastShown,
+    generatedAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
   const flags = {
     json: false,
+    force: false,
     noEmail: false,
     noToast: false,
     noBrowser: false,
@@ -770,6 +902,7 @@ function parseArgs(argv) {
   };
   for (const arg of argv) {
     if (arg === '--json') flags.json = true;
+    else if (arg === '--force') flags.force = true;
     else if (arg === '--no-email') flags.noEmail = true;
     else if (arg === '--no-toast') flags.noToast = true;
     else if (arg === '--no-browser') flags.noBrowser = true;
@@ -781,12 +914,13 @@ function parseArgs(argv) {
 
 function main() {
   const flags = parseArgs(process.argv.slice(2));
-  const fecha = flags.fecha || todayISO();
-  const { html, lines } = generateBriefing(flags.fecha || undefined);
 
   if (flags.json) {
     // Modo JSON: imprimir resumen por stdout (salida pura, sin email,
-    // sin toast ni otros efectos secundarios)
+    // sin toast ni otros efectos secundarios). IGNORA el cache (Task 7):
+    // es modo de lectura/testing, siempre genera el objeto puro.
+    const fecha = flags.fecha || todayISO();
+    const { lines } = generateBriefing(flags.fecha || undefined);
     const summary = {
       fecha,
       lines,
@@ -796,29 +930,9 @@ function main() {
     };
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   } else {
-    // Modo normal: escribir HTML + email (salvo --no-email) + toast
-    // (salvo --no-toast) + resumen JSON
-    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-    fs.writeFileSync(DEFAULT_HTML_PATH, html, 'utf8');
-
-    // Email: --test-email fuerza el envio aunque este --no-email.
-    // sendEmail nunca lanza: el briefing sigue aunque falle.
-    let emailSent = false;
-    if (!flags.noEmail || flags.testEmail) {
-      emailSent = sendEmail(html, fecha);
-    }
-
-    // Toast de Windows: best-effort, showToast nunca lanza.
-    const toastShown = flags.noToast ? false : showToast(lines);
-
-    const summary = {
-      fecha,
-      htmlPath: DEFAULT_HTML_PATH,
-      lines,
-      emailSent,
-      toastShown,
-      generatedAt: new Date().toISOString(),
-    };
+    // Modo normal: cache diario + HTML + email (salvo --no-email) + toast
+    // (salvo --no-toast) + resumen JSON. --force ignora el cache.
+    const summary = runDefault(flags);
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   }
 
