@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { generateBriefing } from './briefing.js';
+import { generateBriefing, sendEmail } from './briefing.js';
 
 // ---------------------------------------------------------------------------
 // Tests del brief (Task 1)
@@ -216,5 +216,79 @@ test('pub-chip status is escaped inside the class attribute (M-2)', () => {
     assert.ok(html.includes('class="pub-chip &quot;'), 'el status debe ir escapado en el atributo class');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Tests Task 2 — sendEmail (NUNCA envia un email real)
+// ---------------------------------------------------------------------------
+
+test('sendEmail returns false when Python script not found', () => {
+  const result = sendEmail('<html><body>test</body></html>', '2026-11-19', {
+    scriptPath: path.join(os.tmpdir(), 'no-existe-enviar-email.py'),
+  });
+  assert.strictEqual(typeof result, 'boolean');
+  assert.strictEqual(result, false);
+});
+
+test('sendEmail returns false when the script exists but fails (nonzero exit)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'briefing-email-'));
+  try {
+    const failScript = path.join(dir, 'fail.py');
+    fs.writeFileSync(failScript, 'import sys\nsys.exit(3)\n', 'utf8');
+    const result = sendEmail('<html><body>test</body></html>', '2026-11-19', {
+      scriptPath: failScript,
+    });
+    assert.strictEqual(typeof result, 'boolean');
+    assert.strictEqual(result, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('sendEmail never throws on bad input', () => {
+  const result = sendEmail(null, null, {
+    scriptPath: path.join(os.tmpdir(), 'no-existe-enviar-email.py'),
+  });
+  assert.strictEqual(result, false);
+});
+
+test('sendEmail passes args correctly and cleans up the temp html (no real email)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'briefing-email-'));
+  try {
+    // "Script" fake ejecutado con node en vez de python: verifica los args
+    // y devuelve exit 0 sin enviar nada.
+    const fakeScript = path.join(dir, 'fake-email.js');
+    const argLog = path.join(dir, 'args.json');
+    fs.writeFileSync(
+      fakeScript,
+      [
+        "const fs = require('fs');",
+        'const args = process.argv.slice(2);',
+        'const i = args.indexOf("--cuerpo-html-archivo");',
+        'if (i === -1) process.exit(2);',
+        'const tmpPath = args[i + 1];',
+        'const html = fs.readFileSync(tmpPath, "utf8");',
+        'if (!html.includes("Briefing Ozzy")) process.exit(3);',
+        'if (!args.includes("Briefing Ozzy — 2026-11-19")) process.exit(4);',
+        'if (!args.includes("--para")) process.exit(5);',
+        'fs.writeFileSync(' + JSON.stringify(argLog) + ', JSON.stringify({ tmpPath, args }));',
+        'process.exit(0);',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const result = sendEmail('<html><body>Briefing Ozzy</body></html>', '2026-11-19', {
+      scriptPath: fakeScript,
+      python: 'node',
+      pythonArgs: [],
+    });
+
+    assert.strictEqual(result, true);
+    // El HTML temporal debe haberse borrado tras la llamada
+    const log = JSON.parse(fs.readFileSync(argLog, 'utf8'));
+    assert.strictEqual(fs.existsSync(log.tmpPath), false, 'el temporal debe limpiarse');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -9,27 +9,35 @@
  * un HTML autocontenido (tema oscuro) + un array de lineas de resumen.
  *
  * Uso (CLI):
- *   node scripts/briefing.js [--json] [--no-email] [--no-toast] [--no-browser]
+ *   node scripts/briefing.js [--json] [--no-email] [--no-toast] [--no-browser] [--test-email]
  *
  * Flags:
- *   --json        Devuelve el resumen JSON por stdout en vez de escribir HTML
- *   --no-email    (aceptado; integracion en tarea posterior)
- *   --no-toast    (aceptado; integracion en tarea posterior)
- *   --no-browser  (aceptado; integracion en tarea posterior)
+ *   --json         Devuelve el resumen JSON por stdout en vez de escribir HTML
+ *                  (modo salida pura: NO envia email)
+ *   --no-email     No enviar el email del briefing
+ *   --test-email   Fuerza un envio de email real (para verificacion manual)
+ *   --no-toast     (aceptado; integracion en tarea posterior)
+ *   --no-browser   (aceptado; integracion en tarea posterior)
  *
  * Por defecto escribe el HTML en %TEMP%\opencode\briefing.html
  * (C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html en Windows)
- * y imprime un resumen JSON por stdout.
+ * e imprime un resumen JSON por stdout (incluye emailSent: boolean).
  *
  * API:
  *   generateBriefing(fecha?, opts?) -> { html, lines }
  *     fecha  : 'YYYY-MM-DD' (default: hoy)
  *     opts   : { root }  (default: raiz del repo, dos niveles arriba de scripts/)
+ *   sendEmail(html, fecha, opts?) -> boolean
+ *     Llama a scripts/enviar-email.py via spawnSync. Devuelve false en
+ *     cualquier fallo (Python ausente, script inexistente, exit != 0).
+ *     Nunca lanza excepciones.
+ *     opts   : { scriptPath, to, asunto, python, timeout }
  */
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------------------
@@ -46,6 +54,11 @@ const MAX_LINES = 5; // maximo de lineas de resumen (toast)
 // Brief: HTML por defecto en C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html
 const OUTPUT_DIR = path.join(os.tmpdir(), 'opencode');
 const DEFAULT_HTML_PATH = path.join(OUTPUT_DIR, 'briefing.html');
+
+// Email: script Python y destinatario por defecto (el propio Alquimista)
+const EMAIL_SCRIPT = path.join(__dirname, 'enviar-email.py');
+const EMAIL_TO = 'matias.cazeaux@gmail.com';
+const EMAIL_TIMEOUT_MS = 20000; // cap total del spawn (SMTP puede ser lento)
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -592,6 +605,80 @@ export function generateBriefing(fecha, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Envio de email (Task 2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Envia el briefing por email via scripts/enviar-email.py.
+ *
+ * Usa spawnSync con el HTML pasado por archivo temporal
+ * (--cuerpo-html-archivo) para evitar problemas de quoting/tamano.
+ * La firma "Ozzy" la agrega el propio script Python.
+ *
+ * NUNCA lanza excepciones: cualquier fallo (Python ausente, script
+ * inexistente, exit != 0, timeout) devuelve false silenciosamente, para
+ * que el briefing siga con los demas canales (toast/browser).
+ *
+ * @param {string} html - Cuerpo HTML del briefing.
+ * @param {string} [fecha] - 'YYYY-MM-DD' (para el asunto).
+ * @param {object} [opts] - { scriptPath, to, asunto, python, timeout }
+ * @returns {boolean} true si el email se envio OK (exit 0).
+ */
+export function sendEmail(html, fecha, opts = {}) {
+  try {
+    if (!html || typeof html !== 'string') return false;
+
+    const scriptPath = opts.scriptPath || EMAIL_SCRIPT;
+    if (!scriptPath || !fs.existsSync(scriptPath)) return false;
+
+    const targetDate = fecha || todayISO();
+    const to = opts.to || EMAIL_TO;
+    const asunto = opts.asunto || `Briefing Ozzy — ${targetDate}`;
+    const timeout = opts.timeout || EMAIL_TIMEOUT_MS;
+
+    // HTML por archivo temporal (mas seguro que un arg de CLI enorme)
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+    const tmpHtml = path.join(OUTPUT_DIR, `briefing-email-${targetDate}-${process.pid}.html`);
+    fs.writeFileSync(tmpHtml, html, 'utf8');
+
+    try {
+      // Candidatos de interprete: patrones del repo (recordatorio.mjs usa `py -3`)
+      const interpreters = opts.python
+        ? [[opts.python, opts.pythonArgs || []]]
+        : [
+            ['py', ['-3']],
+            ['python', []],
+          ];
+
+      for (const [cmd, baseArgs] of interpreters) {
+        const res = spawnSync(
+          cmd,
+          [
+            ...baseArgs,
+            scriptPath,
+            '--para', to,
+            '--asunto', asunto,
+            '--cuerpo-html-archivo', tmpHtml,
+          ],
+          { encoding: 'utf8', timeout, windowsHide: true }
+        );
+        if (res.error && res.error.code === 'ENOENT') continue; // probamos el siguiente
+        return !res.error && res.status === 0;
+      }
+      return false; // ningun interprete disponible
+    } finally {
+      try {
+        fs.rmSync(tmpHtml, { force: true });
+      } catch {
+        /* el temporal es descartable */
+      }
+    }
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
@@ -601,6 +688,7 @@ function parseArgs(argv) {
     noEmail: false,
     noToast: false,
     noBrowser: false,
+    testEmail: false,
     fecha: null,
   };
   for (const arg of argv) {
@@ -608,6 +696,7 @@ function parseArgs(argv) {
     else if (arg === '--no-email') flags.noEmail = true;
     else if (arg === '--no-toast') flags.noToast = true;
     else if (arg === '--no-browser') flags.noBrowser = true;
+    else if (arg === '--test-email') flags.testEmail = true;
     else if (/^\d{4}-\d{2}-\d{2}$/.test(arg)) flags.fecha = arg;
   }
   return flags;
@@ -615,31 +704,41 @@ function parseArgs(argv) {
 
 function main() {
   const flags = parseArgs(process.argv.slice(2));
+  const fecha = flags.fecha || todayISO();
   const { html, lines } = generateBriefing(flags.fecha || undefined);
 
   if (flags.json) {
-    // Modo JSON: imprimir resumen por stdout
+    // Modo JSON: imprimir resumen por stdout (salida pura, sin email)
     const summary = {
-      fecha: flags.fecha || todayISO(),
+      fecha,
       lines,
+      emailSent: false,
       generatedAt: new Date().toISOString(),
     };
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   } else {
-    // Modo normal: escribir HTML + resumen JSON por stdout (spec Task 1)
+    // Modo normal: escribir HTML + email (salvo --no-email) + resumen JSON
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
     fs.writeFileSync(DEFAULT_HTML_PATH, html, 'utf8');
+
+    // Email: --test-email fuerza el envio aunque este --no-email.
+    // sendEmail nunca lanza: el briefing sigue aunque falle.
+    let emailSent = false;
+    if (!flags.noEmail || flags.testEmail) {
+      emailSent = sendEmail(html, fecha);
+    }
+
     const summary = {
-      fecha: flags.fecha || todayISO(),
+      fecha,
       htmlPath: DEFAULT_HTML_PATH,
       lines,
+      emailSent,
       generatedAt: new Date().toISOString(),
     };
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   }
 
   // Flags aceptados pero no usados en esta tarea (integracion futura)
-  if (flags.noEmail) process.stderr.write('[briefing] --no-email (sin efecto aun)\n');
   if (flags.noToast) process.stderr.write('[briefing] --no-toast (sin efecto aun)\n');
   if (flags.noBrowser) process.stderr.write('[briefing] --no-browser (sin efecto aun)\n');
 }
