@@ -151,3 +151,70 @@ test('output html is dark-themed and self-contained', () => {
   assert.ok(!/<script\s+src=/i.test(html), 'sin dependencias externas');
   assert.ok(!/<link\s+[^>]*href=["']https?:/i.test(html), 'sin CSS externo');
 });
+
+// ---------------------------------------------------------------------------
+// Tests de regresion — fix cycle 1 (review M-1 y M-2)
+// ---------------------------------------------------------------------------
+
+test('task extraction prefers the pending marker over lote headers (M-1)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'briefing-test-'));
+  try {
+    fs.writeFileSync(
+      path.join(root, 'PIPELINE-STATE.md'),
+      [
+        '# estado',
+        '',
+        '## club-sincronica (shorts diarios)',
+        '',
+        // El marcador "Pendiente:" cae mas alla del corte de 120 chars: sin el
+        // fix, la tarea mostrada es el header del lote y no la accion real.
+        '- **LOTE GUIONES H11-H13 ESCRITO** (2026-10-05): 3 guiones voz-real continua en `pipeline-viral/content/scripts/H11..H13-*.md` — Pendiente: grabar 1 WAV por kin',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const { html, lines } = generateBriefing('2026-03-03', { root });
+
+    // La seccion "Tu tarea de hoy" termina en el primer </div> (sin divs anidados)
+    const taskBlock = (html.split('<h2>Tu tarea de hoy')[1] || '').split('</div>')[0];
+    assert.ok(taskBlock.includes('grabar 1 WAV'), 'la tarea debe mostrar la accion pendiente');
+    assert.ok(!taskBlock.includes('LOTE GUIONES'), 'la tarea no debe arrancar con el header del lote');
+
+    // El texto corregido debe fluir a las lineas del toast (consumidores T2/T3)
+    const taskLines = lines.filter((l) => l.startsWith('[club-sincronica]'));
+    assert.ok(taskLines.length > 0, 'las lines deben incluir la tarea');
+    for (const l of taskLines) {
+      assert.ok(l.includes('grabar 1 WAV'), `line sin la accion pendiente: ${l}`);
+      assert.ok(!l.includes('LOTE GUIONES'), `line con ruido del lote: ${l}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('pub-chip status is escaped inside the class attribute (M-2)', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'briefing-test-'));
+  try {
+    const payload = '" onmouseover="alert(1)';
+    const dayDir = path.join(root, 'club-sincronica', 'content', 'output', '2026-03-04');
+    fs.mkdirSync(dayDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dayDir, 'publicado.json'),
+      JSON.stringify({
+        procesadoEn: '2026-03-04T10:00:00.000Z',
+        plataformas: { tiktok: { status: payload } },
+      }),
+      'utf8'
+    );
+
+    const { html } = generateBriefing('2026-03-04', { root });
+
+    // El payload crudo (con comillas literales) no debe aparecer en el HTML
+    assert.ok(!html.includes(payload), 'el status crudo no debe aparecer sin escapar');
+    // El atributo class debe llevar el status ya escapado con entidades
+    assert.ok(html.includes('class="pub-chip &quot;'), 'el status debe ir escapado en el atributo class');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

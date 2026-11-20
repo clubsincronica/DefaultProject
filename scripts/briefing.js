@@ -227,8 +227,12 @@ function extractTasks(pipelineData) {
   for (const section of PIPELINE_SECTIONS) {
     const bullets = pipelineData[section] || [];
     for (const b of bullets) {
-      if (/pendiente:|todo:|falta/i.test(b)) {
-        const clean = b.replace(/^-\s+/, '').replace(/\*\*/g, '').trim();
+      const m = b.match(/pendiente:|todo:|falta/i);
+      if (m) {
+        // Arranca en el marcador real ("Pendiente:", "todo:", "falta") para no
+        // arrastrar headers de lote/ruido previo (review M-1).
+        const from = b.indexOf(m[0]);
+        const clean = b.slice(from).replace(/\*\*/g, '').trim();
         // recorta a 120 chars
         tasks.push({ section, text: clean.length > 120 ? clean.slice(0, 117) + '...' : clean });
       }
@@ -481,7 +485,7 @@ function buildHTML(fecha, kinInfo, pipelineData, publicacion, tasks, generatedAt
   let pubHTML = '';
   if (publicacion) {
     const chips = publicacion.plataformas
-      .map((p) => `<span class="pub-chip ${p.status}">${esc(p.name)}: ${esc(p.status)}</span>`)
+      .map((p) => `<span class="pub-chip ${esc(p.status)}">${esc(p.name)}: ${esc(p.status)}</span>`)
       .join('\n');
     const summary =
       publicacion.pending.length > 0
