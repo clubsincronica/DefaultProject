@@ -17,7 +17,7 @@
  *   --no-email     No enviar el email del briefing
  *   --test-email   Fuerza un envio de email real (para verificacion manual)
  *   --no-toast     No mostrar el toast de Windows del briefing
- *   --no-browser   (aceptado; integracion en tarea posterior)
+ *   --no-browser   (aceptado; el preview lo hace el plugin — Task 5)
  *
  * Por defecto escribe el HTML en %TEMP%\opencode\briefing.html
  * (C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html en Windows)
@@ -822,8 +822,9 @@ function main() {
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   }
 
-  // Flag aceptado pero sin integrar aun (Task posterior)
-  if (flags.noBrowser) process.stderr.write('[briefing] --no-browser (sin efecto aun)\n');
+  // Flag aceptado como no-op: el CLI nunca abre el browser. El preview
+  // (browser.preview) lo dispara el plugin de OpenCode con htmlPath (Task 5).
+  if (flags.noBrowser) process.stderr.write('[briefing] --no-browser: el preview lo hace el plugin (Task 5)\n');
 }
 
 // Ejecutar solo si se corre directamente (no cuando se importa como modulo)

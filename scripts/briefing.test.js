@@ -3,8 +3,15 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { generateBriefing, sendEmail, showToast } from './briefing.js';
+
+// Ruta al CLI (para los tests que lo corren como subproceso)
+const BRIEFING_CLI = fileURLToPath(new URL('./briefing.js', import.meta.url));
+// Mismo path que usa briefing.js en modo default (os.tmpdir()/opencode/briefing.html)
+const HTML_PATH = path.join(os.tmpdir(), 'opencode', 'briefing.html');
 
 // ---------------------------------------------------------------------------
 // Tests del brief (Task 1)
@@ -324,4 +331,89 @@ test('sendEmail passes args correctly and cleans up the temp html (no real email
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Tests Task 4 — Browser preview: el CLI escribe el HTML y reporta htmlPath
+// (el llamado a browser.preview lo hace el plugin de OpenCode — Task 5)
+// ---------------------------------------------------------------------------
+
+test('default mode writes html to temp file and reports htmlPath (M-4)', () => {
+  // Borramos cualquier HTML previo: si el archivo vuelve a existir tras la
+  // corrida, lo escribio ESTA corrida (prueba de frescura, no un leftover).
+  fs.rmSync(HTML_PATH, { force: true });
+
+  const t0 = Date.now();
+  const res = spawnSync(process.execPath, [BRIEFING_CLI, '--no-email', '--no-toast'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+
+  assert.strictEqual(res.status, 0, `exit != 0. stderr: ${res.stderr}`);
+
+  // stdout debe ser JSON parseable tal cual (el plugin hace JSON.parse(output))
+  let data;
+  assert.doesNotThrow(() => {
+    data = JSON.parse(res.stdout);
+  }, `stdout no es JSON valido: ${res.stdout}`);
+
+  assert.ok(data.htmlPath, 'el JSON de stdout debe incluir htmlPath');
+  assert.ok(
+    data.htmlPath.endsWith('briefing.html'),
+    `htmlPath inesperado: ${data.htmlPath}`
+  );
+  assert.ok(fs.existsSync(data.htmlPath), `el HTML no existe: ${data.htmlPath}`);
+
+  // Frescura: el archivo fue escrito por esta corrida (borrado arriba + mtime reciente)
+  const mtime = fs.statSync(data.htmlPath).mtimeMs;
+  assert.ok(
+    mtime >= t0 - 5000,
+    `el HTML no es fresco: mtime=${new Date(mtime).toISOString()} vs inicio=${new Date(t0).toISOString()}`
+  );
+
+  const content = fs.readFileSync(data.htmlPath, 'utf8');
+  assert.ok(content.includes('Briefing Ozzy'), 'el HTML debe contener Briefing Ozzy');
+
+  // Con --no-email --no-toast no debe haber enviado nada
+  assert.strictEqual(data.emailSent, false);
+  assert.strictEqual(data.toastShown, false);
+});
+
+test('--no-browser is accepted and does not change stdout output (M-4)', () => {
+  // El flag es un no-op en el CLI: el preview lo hace el plugin (Task 5).
+  // Debe salir 0, el stdout debe seguir siendo JSON parseable con htmlPath.
+  const res = spawnSync(
+    process.execPath,
+    [BRIEFING_CLI, '--no-email', '--no-toast', '--no-browser'],
+    { encoding: 'utf8', windowsHide: true }
+  );
+
+  assert.strictEqual(res.status, 0, `exit != 0. stderr: ${res.stderr}`);
+  let data;
+  assert.doesNotThrow(() => {
+    data = JSON.parse(res.stdout);
+  }, `stdout no es JSON valido: ${res.stdout}`);
+  assert.ok(data.htmlPath && data.htmlPath.endsWith('briefing.html'));
+  assert.strictEqual(fs.existsSync(data.htmlPath), true);
+
+  // El aviso del flag (si va) debe ir por stderr, nunca mezclado en stdout
+  assert.strictEqual(res.stdout.trim().startsWith('{'), true, 'stdout debe ser JSON puro');
+});
+
+test('--json mode is pure output: no htmlPath and no html file written (M-4)', () => {
+  // Borramos el HTML previo: --json NO debe (re)escribirlo (salida pura)
+  fs.rmSync(HTML_PATH, { force: true });
+
+  const res = spawnSync(process.execPath, [BRIEFING_CLI, '--json'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+
+  assert.strictEqual(res.status, 0, `exit != 0. stderr: ${res.stderr}`);
+  let data;
+  assert.doesNotThrow(() => {
+    data = JSON.parse(res.stdout);
+  }, `stdout no es JSON valido: ${res.stdout}`);
+  assert.ok(!('htmlPath' in data), 'modo --json no debe reportar htmlPath');
+  assert.strictEqual(fs.existsSync(HTML_PATH), false, 'modo --json no debe escribir el HTML');
 });
