@@ -16,12 +16,12 @@
  *                  (modo salida pura: NO envia email)
  *   --no-email     No enviar el email del briefing
  *   --test-email   Fuerza un envio de email real (para verificacion manual)
- *   --no-toast     (aceptado; integracion en tarea posterior)
+ *   --no-toast     No mostrar el toast de Windows del briefing
  *   --no-browser   (aceptado; integracion en tarea posterior)
  *
  * Por defecto escribe el HTML en %TEMP%\opencode\briefing.html
  * (C:\Users\<user>\AppData\Local\Temp\opencode\briefing.html en Windows)
- * e imprime un resumen JSON por stdout (incluye emailSent: boolean).
+ * e imprime un resumen JSON por stdout (incluye emailSent y toastShown).
  *
  * API:
  *   generateBriefing(fecha?, opts?) -> { html, lines }
@@ -32,6 +32,12 @@
  *     cualquier fallo (Python ausente, script inexistente, exit != 0).
  *     Nunca lanza excepciones.
  *     opts   : { scriptPath, to, asunto, python, timeout }
+ *   showToast(lines, opts?) -> boolean
+ *     Muestra un balloon tip de Windows (powershell.exe -EncodedCommand,
+ *     mismo mecanismo que health-check-fallbacks.mjs). Titulo "Briefing
+ *     Ozzy", mensaje = primeras 2 lines (truncate ~200 chars). Devuelve
+ *     false en cualquier fallo. Nunca lanza excepciones.
+ *     opts   : { dryRun, psScript, timeout, sleep }
  */
 
 import fs from 'node:fs';
@@ -59,6 +65,14 @@ const DEFAULT_HTML_PATH = path.join(OUTPUT_DIR, 'briefing.html');
 const EMAIL_SCRIPT = path.join(__dirname, 'enviar-email.py');
 const EMAIL_TO = 'matias.cazeaux@gmail.com';
 const EMAIL_TIMEOUT_MS = 20000; // cap total del spawn (SMTP puede ser lento)
+
+// Toast de Windows: script PowerShell con el mismo mecanismo probado en
+// scripts/health-check-fallbacks.mjs (NotifyIcon + EncodedCommand).
+// El script PS duerme 5s para mantener el balloon visible; el timeout del
+// spawnSync (8s) deja margen para el arranque de PowerShell sin cortarlo.
+const TOAST_TIMEOUT_MS = 8000; // cap del spawn del toast (<15s total)
+const TOAST_TITULO = 'Briefing Ozzy';
+const TOAST_SLEEP_S = 5; // segundos que el icono/balloon queda visible
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -679,6 +693,69 @@ export function sendEmail(html, fecha, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Toast de Windows (Task 3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Muestra un toast (balloon tip) de Windows con el resumen del briefing.
+ *
+ * Reutiliza el mecanismo ya probado en esta maquina
+ * (scripts/health-check-fallbacks.mjs): powershell.exe con -EncodedCommand
+ * (base64 UTF-16LE) que crea un System.Windows.Forms.NotifyIcon y llama a
+ * ShowBalloonTip. Sin dependencias nuevas (no BurntToast).
+ *
+ * NUNCA lanza excepciones: cualquier fallo (PowerShell ausente, spawn
+ * fallido, exit != 0, timeout) devuelve false silenciosamente.
+ *
+ * @param {string[]} lines - Lineas de resumen (se usan las primeras 2).
+ * @param {object} [opts]  - { dryRun, psScript, timeout, sleep }
+ *   dryRun  : no hace spawn; devuelve true (para tests).
+ *   psScript: ejecutable de PowerShell (default 'powershell.exe'); si la ruta
+ *             explicitada no existe, devuelve false sin hacer spawn.
+ * @returns {boolean} true si el toast se disparo (exit 0).
+ */
+export function showToast(lines, opts = {}) {
+  try {
+    // Modo prueba: sin spawn, sin notificacion visible.
+    if (opts.dryRun) return true;
+
+    // Mensaje: primeras 2 lineas unidas, truncado a ~200 chars.
+    const arr = Array.isArray(lines) ? lines.filter((l) => typeof l === 'string' && l.trim()) : [];
+    let mensaje = arr.slice(0, 2).join(' | ').replace(/\s+/g, ' ').trim();
+    if (!mensaje) mensaje = 'Resumen del briefing listo.';
+    if (mensaje.length > 200) mensaje = mensaje.slice(0, 197) + '...';
+
+    // PowerShell: si se indico una ruta explicita y no existe, no hay spawn.
+    const ps = opts.psScript || 'powershell.exe';
+    if (opts.psScript && !fs.existsSync(opts.psScript)) return false;
+
+    // Script PS (mismo patron que health-check-fallbacks.toast()).
+    const esc = (s) => String(s).replace(/'/g, "''");
+    const sleep = Number.isFinite(opts.sleep) ? opts.sleep : TOAST_SLEEP_S;
+    const psScript = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$n = New-Object System.Windows.Forms.NotifyIcon',
+      '$n.Icon = [System.Drawing.SystemIcons]::Information',
+      '$n.Visible = $true',
+      `$n.ShowBalloonTip(10000, '${esc(TOAST_TITULO)}', '${esc(mensaje)}', 'Info')`,
+      `Start-Sleep -Seconds ${Math.max(0, Math.floor(sleep))}`,
+      '$n.Dispose()',
+    ].join('; ');
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+
+    const res = spawnSync(
+      ps,
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+      { encoding: 'utf8', timeout: opts.timeout || TOAST_TIMEOUT_MS, windowsHide: true }
+    );
+    if (res.error) return false; // ENOENT, timeout, etc.
+    return res.status === 0;
+  } catch {
+    return false; // best-effort: el briefing sigue sin toast
+  }
+}
+
+// ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
 
@@ -708,16 +785,19 @@ function main() {
   const { html, lines } = generateBriefing(flags.fecha || undefined);
 
   if (flags.json) {
-    // Modo JSON: imprimir resumen por stdout (salida pura, sin email)
+    // Modo JSON: imprimir resumen por stdout (salida pura, sin email,
+    // sin toast ni otros efectos secundarios)
     const summary = {
       fecha,
       lines,
       emailSent: false,
+      toastShown: false,
       generatedAt: new Date().toISOString(),
     };
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   } else {
-    // Modo normal: escribir HTML + email (salvo --no-email) + resumen JSON
+    // Modo normal: escribir HTML + email (salvo --no-email) + toast
+    // (salvo --no-toast) + resumen JSON
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
     fs.writeFileSync(DEFAULT_HTML_PATH, html, 'utf8');
 
@@ -728,18 +808,21 @@ function main() {
       emailSent = sendEmail(html, fecha);
     }
 
+    // Toast de Windows: best-effort, showToast nunca lanza.
+    const toastShown = flags.noToast ? false : showToast(lines);
+
     const summary = {
       fecha,
       htmlPath: DEFAULT_HTML_PATH,
       lines,
       emailSent,
+      toastShown,
       generatedAt: new Date().toISOString(),
     };
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   }
 
-  // Flags aceptados pero no usados en esta tarea (integracion futura)
-  if (flags.noToast) process.stderr.write('[briefing] --no-toast (sin efecto aun)\n');
+  // Flag aceptado pero sin integrar aun (Task posterior)
   if (flags.noBrowser) process.stderr.write('[briefing] --no-browser (sin efecto aun)\n');
 }
 

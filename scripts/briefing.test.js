@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { generateBriefing, sendEmail } from './briefing.js';
+import { generateBriefing, sendEmail, showToast } from './briefing.js';
 
 // ---------------------------------------------------------------------------
 // Tests del brief (Task 1)
@@ -251,6 +251,39 @@ test('sendEmail never throws on bad input', () => {
     scriptPath: path.join(os.tmpdir(), 'no-existe-enviar-email.py'),
   });
   assert.strictEqual(result, false);
+});
+
+// ---------------------------------------------------------------------------
+// Tests Task 3 — showToast (NUNCA muestra notificaciones reales en tests:
+// todos usan dryRun o un powershell inexistente, asi no hay spawn)
+// ---------------------------------------------------------------------------
+
+test('showToast does not throw when called', () => {
+  assert.doesNotThrow(() => showToast(['Test line 1', 'Test line 2'], { dryRun: true }));
+});
+
+test('showToast dryRun returns true without spawning powershell', () => {
+  // dryRun debe ser instantaneo: si hiciera spawn (powershell + sleep ~5s),
+  // el test tardaria varios segundos. El corte de 1s detecta ese spawn.
+  const t0 = Date.now();
+  const ok = showToast(['Linea 1', 'Linea 2'], { dryRun: true });
+  const elapsed = Date.now() - t0;
+  assert.strictEqual(ok, true);
+  assert.ok(elapsed < 1000, `dryRun debe ser instantaneo (tardo ${elapsed}ms): no debe hacer spawn`);
+});
+
+test('showToast returns false silently when PowerShell is missing (no spawn)', () => {
+  const ok = showToast(['Linea 1'], {
+    psScript: path.join(os.tmpdir(), 'powershell-inexistente-xyz.exe'),
+  });
+  assert.strictEqual(typeof ok, 'boolean');
+  assert.strictEqual(ok, false);
+});
+
+test('showToast never throws on bad input', () => {
+  assert.doesNotThrow(() => showToast(null, { dryRun: true }));
+  assert.doesNotThrow(() => showToast('no-es-un-array', { dryRun: true }));
+  assert.strictEqual(showToast(null, { dryRun: true }), true);
 });
 
 test('sendEmail passes args correctly and cleans up the temp html (no real email)', () => {
