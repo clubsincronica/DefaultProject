@@ -26,6 +26,16 @@ Historial de fixes: `docs/Changelog.md`
 
 ---
 
+## briefing matutino (sistema de continuidad)
+
+- **Etapa:** FUNCIONAL (2026-11-20). Plugin V2 `~/.config/opencode/plugins/briefing/` (server `index.js` + GUI `gui-experimental.cjs`) dispara al abrir OpenCode (3s) → corre `scripts/briefing.js` (raíz) → genera HTML oscuro en `%TEMP%\opencode\briefing.html` + email con firma Ozzy + toast Windows (patrón NotifyIcon de health-check) → abre el HTML con `shell.openPath` (enmienda: `browser.preview` NO es invocable desde plugins V2 — dictado tampoco llama tools). Cache diario `~/.briefing-cache.json` (1 briefing/día; 2ª sesión misma fecha → `{cached:true}` sin efectos). 8 tasks, spec `docs/superpowers/specs/2026-11-19-briefing-matutino-design.md`, plan `docs/superpowers/plans/2026-11-19-briefing-matutino.md`, ledger `.superpowers/sdd/briefing-matutino/progress.md`.
+- **Comandos:** `node scripts/briefing.js` (manual; default = HTML+email+toast) · `--force` (ignora cache) · `--no-email`/`--no-toast`/`--no-browser` (skips; el CLI nunca abre el browser) · `--json` (salida pura, sin efectos, ignora cache) · `--test-email` (verificación explícita, ignora cache). Env `BRIEFING_DISABLED=1` desactiva el plugin. Env `BRIEFING_CACHE_PATH` overridea el cache.
+- **DO-NOT-REPEAT:**
+  1. `briefing.js` debe poder correrse SIN OpenCode (testing/CI): nunca importar APIs de plugins/opencode-cli desde el script.
+  2. Correos del briefing SIEMPRE con firma "Ozzy" (guard idempotente en `enviar-email.py:firmar_html`; nunca quitar).
+  3. No enviar email real en tests: usar `opts.email.scriptPath` inexistente o `--json`. El default del CLI SÍ envía — nunca correrlo sin `--no-email`/`--json`/`--test-email` en verificaciones.
+  4. El plugin corre el CLI con cwd = raíz del repo y sin flags (hereda cache/email/toast); `shell.openPath` es el sustituto del review pane (spec amendment Task 5). Spawn de `node` sin fallback de PATH → si el briefing no aparece al abrir, chequear `where.exe node` en el entorno gráfico.
+
 ## plugins OpenCode V2 (Graphify + Azumag rate-limit-fallback)
 
 Contexto: Desktop **2.2.1** solo carga plugins con la forma V2 (`export default Plugin.define({ id, setup })`). Los plugins V1 fallan con `PluginModule.LoadError: Plugin must export a default definition with an id and an effect or setup function`.

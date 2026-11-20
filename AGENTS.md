@@ -17,6 +17,8 @@ Antes de cualquier trabajo, identifica el proyecto por estas palabras y CARGA su
   - Contexto: `cancionero-rojo/AGENTS.md` + spec `docs/superpowers/specs/2026-09-24-cancionero-rojo-karaoke-design.md`.
 - **bible** (estructura canónica / "la biblia" — retoma desde donde quedamos): `bible`, `bible club`, `bible viral`, `canon`, `estructura canonica`, `keyword bible`.
   - Carga SIEMPRE: `docs/ESTRUCTURA-CANONICA.md` (bible de club-sincronica) + `PIPELINE-STATE.md` (estado vivo + DO-NOT-REPEAT). "bible viral" aún no tiene doc propio: usar la sección pipeline-viral de `PIPELINE-STATE.md` (H64 = blueprint).
+- **briefing** (continuidad entre sesiones): `briefing`, `brief`, `estado`, `qué falta`.
+  - Contexto: `PIPELINE-STATE.md` (sección "briefing matutino") + `scripts/briefing.js` + `plugins/briefing/README.md`. Al abrir OpenCode el plugin genera HTML+email+toast automáticamente (cache diario).
 
 ## REGLA DE CONTINUIDAD (evita regresiones)
 
