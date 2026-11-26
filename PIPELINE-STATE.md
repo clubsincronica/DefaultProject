@@ -199,6 +199,11 @@ Contexto: Desktop **2.2.1** solo carga plugins con la forma V2 (`export default 
    63. **Timestamps de la descripción: derivarlos SIEMPRE del render, no de `publicacion.md` viejo.** Los `publicacion.md` de H21/H22 traían tiempos del audio de 600s (0:44/2:50/4:56/7:02/9:08) pero el render canónico dura 330s (H21: 49/60/60/60/60/41; H22: 40/60/60/60/60/50). Fuente de verdad: `remotion-poc/src/data/meditacion-H<N>.json → journey.acts` (o `_reuso-H*/reuso-H*.md`). Si se regenera un `publicacion.md` desde plantilla, re-verificar los tiempos antes de subir.
    64. **Miniatura de YouTube:** `upload-youtube.js` solo llama a `thumbnails.set` durante la subida — si el video ya está publicado, usar **`node scripts/set-thumbnail.js <fecha> --video-id <id>`** (script nuevo, lee `<fecha>-thumbnail.jpg` de `make-thumbnail.js`). Sin esto, los videos re-publicados quedan sin la miniatura de los 4 glyphos.
    65. **`schedule-buffer.js --hours "LI,IG,TT,FB"` (2026-11-19):** los horarios fijos (LI 11 · IG 12 · TT 14 · FB 15 UTC) ya están ocupados por los posts diarios del kin — para agendar 2 bloques de meditación el MISMO día hay que escalonarlos con `--hours` (H21: 8,9,10,13 · H22: 17,18,20,21). Verificar la cola antes con el query GraphQL `posts(...)` de `check-all-posts.js` (ojo: el campo `text` es String, no objeto).
+   66. **Bloque H sin definir en `kin-data.js` → NUNCA caer al pipeline legado (2026-11-26).** `reuso-shorts-meditacion.mjs H23` hacía `getBlockData(23)` → `Block 23 not defined` y alguien corrió `meditar.js` con la fecha equivocada (`2026-11-16`, que es H21) → 720 s de audio ajeno muxeado en un render de 330 s. Antes de construir un bloque: `node -e "getBlockData(N)"` (o revisar `BLOCKS`) y **definir el bloque 23/24/25 en `kin-data.js`** (dates, centralDate, actNames, modoDeContar). Si el script canónico aborta, NO se sustituye por `meditar.js`.
+   67. **`render-harmonic.ps1`: `Fecha` = primer día del bloque y `Audio` explícito para todo H17+ (2026-11-26).** H23 tenía `Fecha 2026-11-16` (H21), `Total 9900` y sin `Audio`; el fallback lee `content/meditation-output/<Fecha>/audio-mezcla.wav`, que en directorios de reuso es **el bed**, no el mix (DNR 10). Para H17+ usar siempre `_reuso-H<N>\mix-H<N>-A.wav`. El gate de duración solo valida frames vs `Total`: si `Total` está mal, el gate "pasa" con el audio equivocado. **Gate de audio por bloque: comprobar que el WAV muxeado es `mix-H<N>-A.wav` y que su duración ≈ video antes de renderizar.**
+   68. **Duración de H17+ = la voz, jamás un 330 s fijo (2026-11-26).** `layoutActs()` mide los clips reales: `LEAD_IN 6` + frases + `GAP 2.4` + `TAIL_OUT 6`, cierre 34 s; `TOTAL` es la suma. H23 salió 279 s (actos 69/46/41/39/50/34). En Remotion, `framesFromCtx(ctx)` deriva `durationInFrames` de `journey.acts`; en `render-harmonic.ps1` `Total` debe coincidir con `round(TOTAL*30)`. No volver a 9900/18000 para bloques reuso.
+   69. **Ataque de palabra: el clip NUNCA empieza dentro de la palabra declarada (2026-11-26).** Los word-timestamps de Groq vienen encadenados (`yo` 122.505-122.605 pegado a `pulso` 122.605-123.325); `max(prev.e + 0.03, w.s - 0.20)` comía 30-50 ms del ataque → Whisper oía `...pulso` (H22 acto 4) y `El Señor perfeccionó` (acto 5). Fix: `min(prev.e + 0.03, w.s - 0.20)`, clamp duro `start = min(start, word.s - 0.06)` y pre-roll 0.55 s solo por silencio real. **Gate obligatorio antes de muxear: `KEEP_CLIPS=1 node scripts/reuso-shorts-meditacion.mjs H<N>` y después `node scripts/_verify-reuso-clips.mjs H<N>`** (transcribe cada clip; falla si falta primera/última palabra o si Whisper devuelve elipsis inicial). No muxear con `GATE FALLIDO`.
+   70. **Chunks de Remotion con duración vieja → borrar `out/.chunks-<Comp>/` (2026-11-26).** Al re-renderizar H23 con `Total 8370`, `build-medi-chunks.mjs` dijo `[skip] chunk 0..4 exists` y concatenó los 5 chunks del render anterior de 9900 frames: el gate lo detectó (`video 330.17s vs esperado 279s`) y renombró a `.BROKEN.mp4`. Antes de cambiar `Total`/`durationInFrames`, borrar el directorio de chunks del bloque (no se autodetecta).
 
 ### Issues abiertos
 
@@ -351,6 +356,7 @@ Contexto: Desktop **2.2.1** solo carga plugins con la forma V2 (`export default 
 | H20 | 77-80 | Nov 11-14 | 126.22 Hz (Plexo) | **GUIONES ✓ 2026-10-13** — cierra Onda 6 (kin 78) / abre Onda 7 Tormenta (kin 79) — pendiente grabación → meditar-h20 → render |
 | H21 | 81-84 | Nov 16-19 | 136.10 Hz (Corazón) | **PUBLICADO 2026-11-19 (re-render canónico, DNR 61):** YouTube **https://youtu.be/zj03yOYwQ20** (miniatura 4-glyphos `2026-11-16-thumbnail.jpg` vía `set-thumbnail.js`, descripción con timestamps reales 49/60/60/60/60/41). Cloudinary full `meditacion-h21-compressed` (v1795117165, 34.7MB, 330.17s) + corte FB `meditacion-h21-fb` (v1795121460, 80s = 0:44→2:04 Dragón/Nutrir). **Buffer 4/4 agendado 2026-11-20** (escalona con el diario Kin 86 vía `--hours`): linkedin 08:00 `6aff684c6e3094bf710b6bae` · instagram 09:00 `6aff684e6e5bb62d74ce7b60` (reel, full) · tiktok 10:00 `6aff684e8ec824f4cec0bfaa` (full) · facebook 13:00 `6aff684fd606779a4dfb04a6` (corte FB 80s) |
 | H22 | 85-88 | Nov 20-23 | 141.27 Hz (Garganta) | **PUBLICADO 2026-11-19 (re-render canónico, DNR 61):** YouTube **https://youtu.be/l4Om3-4GrTw** (miniatura 4-glyphos `2026-11-19-thumbnail.jpg`, descripción con timestamps reales 40/60/60/60/60/50). Cloudinary full `meditacion-h22-compressed` (v1795117763, 35.6MB, 330.17s) + corte FB `meditacion-h22-fb` (v1795121561, 80s = 0:40→2:00 Serpiente/Instinto + lema Portal Galáctico). **Buffer 4/4 agendado 2026-11-20** (escalona con el diario Kin 86 vía `--hours`): linkedin 17:00 `6aff68598ba5b0cdc4aecec3` · instagram 18:00 `6aff685c6e5bb62d74ce7f42` (reel, full) · tiktok 20:00 `6aff685d6e5bb62d74ce7f6d` (full) · facebook 21:00 `6aff685e373c7db3cb546695` (corte FB 80s). Post Buffer LinkedIn viejo `6afb0f31ff577551c742c3db` (sent) → borrar manual en LinkedIn; post IG con timestamps viejos `6afb0f33f6115c16a90eb798` (error) BORRADO 2026-11-19 |
+| H23 | 89-92 | Nov 23-26 | 172.06 Hz (Corona) | **RENDER OK 2026-11-26 (reuso shorts, intro H14):** `out/meditacion-h23.mp4` 125 MB, video **8370 frames / 279.17 s** / audio **278.999 s**, gate Δ0.17 s PASS. Kins 89 Roja Espectral Luna · 90 Blanco Cristal Perro · 91 Azul Cósmico Mono · 92 Amarillo Magnético Humano. Actos **69/46/41/39/50/34** (la voz manda, no 330 s fijos). Audio `_reuso-H23/mix-H23-A.wav` (−22.0 LUFS, voz 175 s = 63 %). Gate de clips Whisper **12/12 OK** (`_reuso-H23/verificacion-clips.txt`). Data `src/data/meditacion-H23.json`; `render-harmonic.ps1` H23 = Fecha 2026-11-23 / Total 8370 / Audio explícito. Ver `H23_STATUS.md`. **Pendiente: escucha humana + publicación (miniatura/publicacion.md propios, NO los del 11-16 que son del short kin 82; Cloudinary/YouTube/Buffer).** |
 
 ### Issues abiertos
 
@@ -498,3 +504,26 @@ Hipótesis del usuario: usar los **Video Overviews** de NotebookLM como material
 - Pendiente: `Write-SkillSet` existe pero nunca se llama -> `payload\skills` (~1.5MB) viaja en el zip y
   no se instala. Decidir: llamarlo o sacar las skills del payload.
 - Pendiente: `wt-opencode-installer\opencode-installer\*.ps1` es una copia vieja con el resolver roto.
+## club-sincronica — estado actual 2026-11-24
+
+- **Estado actual:** Onda 7 Tormenta (kins 79-91, Nov 13-25) producida y publicada; cola Buffer 11-22..25 agendada 4/4; YouTube pendiente para 11-22..25.
+- **Hoy (11-24, kin 90 Perro Cristal):** short agendado en Buffer; subir a YouTube con `upload-youtube.js 2026-11-24`.
+- **Próximo:** cerrar 11-25 (kin 91) en YouTube; luego producir Onda 8 Humano Magnético (kins 92-104, Nov 26-Dec 8): guiones listos, falta grabación/transcripción/render/publicación.
+- **Pendiente:** grabaciones Onda 8 y beds Strudel por kin; miniaturas y textos.
+- **No tocar:** backlog Oct ni fechas ya publicadas; no re-agendar.
+
+## pipeline-viral — estado actual 2026-11-24
+
+- **Estado actual:** H21 y H22 publicados (Nov 16-23); **H23 renderizado 2026-11-26** (kins 89-92, 279 s, intro H14, gate de clips 12/12 OK — ver `H23_STATUS.md`); H17 reuso shorts publicado completo.
+- **Pendiente:** escucha humana y publicación de H23 (miniatura/publicacion.md propios; Cloudinary/YouTube/Buffer).
+- **Después:** H24 (kins 93-96, desde Nov 27) y H25 — **definir bloques 24/25 en `kin-data.js` antes de correr el script** (DNR 66).
+- **Infra:** health-check fallbacks cada 6 h; cadenas de modelos free operativas.
+- **No tocar:** H15-H20 (fechas pasadas, ya superadas por H21/H22) ni H9-H14 salvo OK explícito.
+
+## cancionero-rojo — estado actual 2026-11-24
+
+- **Estado actual:** "Je Veux" completa; "Disritmia" rearreglada (6 escenas/80 bars) pendiente escucha humana en Live 10.
+- **Próximo:** escucha humana de Disritmia; si OK, preparar canción #3.
+- **Pendiente:** activar ClyphX en Preferences; revisar timbres nuevos.
+- **Infra:** template estable; no re-ejecutar build-template tras swap.
+- **No tocar:** fixtures ni template sin rebuild; no borrar canciones shippeadas.
