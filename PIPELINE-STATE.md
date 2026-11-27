@@ -515,13 +515,32 @@ Hipótesis del usuario: usar los **Video Overviews** de NotebookLM como material
 - **Pendiente:** grabaciones Onda 8 y beds Strudel por kin; miniaturas y textos.
 - **No tocar:** backlog Oct ni fechas ya publicadas; no re-agendar.
 
-## pipeline-viral — estado actual 2026-11-24
+## pipeline-viral — estado actual 2026-11-27
 
-- **Estado actual:** H21 y H22 publicados (Nov 16-23); **H23 renderizado 2026-11-26** (kins 89-92, 279 s, intro H14, gate de clips 12/12 OK — ver `H23_STATUS.md`); H17 reuso shorts publicado completo.
+- **Estado actual:** H21 y H22 publicados (Nov 16-23); H23 renderizado (sin publicar); H17 reuso shorts publicado completo. **H24 y H25 PRODUCIDOS Y PUBLICADOS** (ver abajo).
 - **Pendiente:** escucha humana y publicación de H23 (miniatura/publicacion.md propios; Cloudinary/YouTube/Buffer).
-- **Después:** H24 (kins 93-96, desde Nov 27) y H25 — **definir bloques 24/25 en `kin-data.js` antes de correr el script** (DNR 66).
+- **Después:** definir bloques 26+ en `kin-data.js` antes de correr el script (DNR 66).
 - **Infra:** health-check fallbacks cada 6 h; cadenas de modelos free operativas.
 - **No tocar:** H15-H20 (fechas pasadas, ya superadas por H21/H22) ni H9-H14 salvo OK explícito.
+
+### H24 + H25 ARMÓNICAS PUBLICADAS (2026-11-27, Ozzy) — bloques 2026-11-27 y 2026-12-01
+- **RENDER (canónico `remotion-poc/scripts/render-harmonic.ps1 H<N>`):** H24 **297.17 s / 8910 frames** (kines 93-96) y H25 **285.17 s / 8550 frames** (kines 97-100), ambos con gate PASS (Δ 0.17 s) y mux del audio real `mix-H<N>-A.wav` (voz 194 s / 182 s, -22 LUFS). Duración tomada de `timing-H<N>.json → renderFrames`, **NUNCA un número fijo** (DNR 68). Frames muestreados y verificados en los 2 bloques.
+- **AUDIO:** `plan.json` reconstruido (2 frases de cuerpo + lema canónico por kin), word-timestamps regenerados con Groq whisper-large-v3 (8 fechas), gate `_verify-reuso-clips.mjs` **12/12 OK en H24 y 12/12 en H25**.
+- **YOUTUBE (ruta directa, verificado en API):** H24 `Y7yge0CoCKM` (`publishAt 2026-11-27T20:00:00Z`, private) y H25 `W5QNjzH4v-w` (`publishAt 2026-12-01T16:00:00Z`, private), ambos con miniatura 1280x720 subida. Verificados con el **script nuevo `scripts/verify-youtube.mjs`** (privacidad + publishAt + miniatura + duración). NUNCA escribir un id sin verificar.
+- **CLOUDINARY:** H24 `meditacion-h24-compressed` (34.4 MB) + corte FB `meditacion-h24-fb` (80 s desde el Acto 2, 9.0 MB); H25 `meditacion-h25-compressed` (33.1 MB) + `meditacion-h25-fb` (80 s, 9.0 MB). El master (146.7 / 142.4 MB) NO se sube a Cloudinary free (tope 100 MB) pero SÍ a YouTube.
+- **BUFFER:** H24 **4/4 el 27-11** (LI 20:00 `6b09d29e6be15ddcc07eb55b` · IG 21:00 `6b09d29f117f51b3fb952b22` · TT 22:00 `6b09d2a0117f51b3fb952b5a` · FB 23:00 `6b09d2a177ae85b65853fd08`). **H25: LinkedIn agendado** (01-12 16:00 `6b09e30f71e8cc12a6c8300b`); IG/TT/FB (17/18/19 UTC del 01-12) **en cola por cap FREE 10/10** → los toma la tarea `ClubSinc-HarmonicPending`.
+- **CAP BUFFER = 10 PROGRAMADOS POR CANAL (confirmado por la API):** `"Scheduled posts limit reached. You have 10 scheduled posts out of 10 allowed."` — con la cola llena, `schedule-buffer.js` **pierde el post en silencio**. La cola real Onda 8 = 10/10 en los 4 canales; el conteo hay que hacerlo **paginado** (`first`+`after`) y **agrupado por `channelService`** (la org devuelve posts de todos sus canales y consultar la misma org dos veces duplica el conteo).
+- **NUEVO `scripts/schedule-harmonic-pending.js` + `content/pending-harmonic.json`:** agenda las armónicas pendientes solo donde HAYA hueco, idempotente (mismo canal+dueAt → no duplica), salta `dueAt` vencidos, escribe el marcador mergeado. Tarea Windows **`ClubSinc-HarmonicPending`** (cada 30 min) → **se autodestruye cuando la cola queda 4/4**. Tiene prioridad sobre `ClubSinc-FillWave8` (18:40 local, 1 vez/día).
+- **NUEVO `scripts/verify-harmonic-buffer.mjs`:** audita dueAt + asset + link de YouTube de los 4 posts de un bloque. Gate H24: **0 problemas**. LinkedIn va **sin asset** (texto + link) por diseño — no es un fallo.
+- **NUEVO `scripts/prep-meditation-assets.mjs`:** comprime (800 kbps) + corta los 80 s de Facebook desde el inicio del Acto 2 (kin del bloque) + copia el master a la carpeta de publicación.
+- **NUEVO `scripts/build-medi-json.mjs`:** promotes a script permanente (JSON de Remotion + `contexto.json` de publicación).
+- **DNR 71 (2026-11-27):** los word-timestamps de Groq **inflan el fin de la última palabra** (`"roca." [19.44-20.88]` cuando dura 0,5 s) → cada clip se comía el ataque de la frase siguiente (el gate oía `"hub"` = "Júpiter"). El fin real se saca de la **isla PCM** (`wEndReal`), no del timestamp crudo.
+- **DNR 72 (2026-11-27):** en `reuso-shorts-meditacion.mjs` el `rmSync(tmp)` borraba los clips **ANTES** de `placeAndMix()` → el mix moría con "No such file". La limpieza va **DESPUÉS** del mix. Además ffmpeg corría con `stdio:'ignore'` (error invisible) → helper `ff()` que muestra el stderr real.
+- **DNR 73 (2026-11-27):** Groq devuelve **HTTP 429** al transcribir clips en tanda → `_verify-reuso-clips.mjs` necesita reintentos con backoff + **caché de transcripciones** (`_reuso-H*/transcripcion-clips/`).
+- **DNR 74 (2026-11-27):** `Date` en `render-harmonic.ps1` es el **PRIMER día del bloque**, no el central (H24 → 2026-11-27, H25 → 2026-12-01). El CFG con la fecha central (11-28/12-02) era incorrecto.
+- **DNR 75 (2026-11-27):** `render-harmonic.ps1` es **canónico en `remotion-poc/scripts/`**; el de `pipeline-viral/remotion-poc` es una copia desactualizada → ahora **delegado**. No volver a mantener dos fuentes de verdad.
+- **DNR 76 (2026-11-27):** antes de re-renderizar un bloque, borrar `out/.chunks-<Comp>/` (los chunks viejos se concatenan y el gate solo valida frames vs `Total`).
+- **DNR 77 (2026-11-27):** los comentarios de `kin-data.js` sobre los nombres de los kines pueden estar **desactualizados**; la verdad son los datos del motor (`tzolkin.js → kinName/signature`). H24: 93 Caminante del Cielo Lunar · 94 Mago Eléctrico · 95 Águila Autoexistente · 96 Guerrero Entonado.
 
 ## cancionero-rojo — estado actual 2026-11-24
 
