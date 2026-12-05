@@ -29,6 +29,7 @@ Conclusión: ningún secreto real está versionado en git. ✅
 | `client_secret.json` (+ `client_secret_<id>.apps.googleusercontent.com.json`) | Cliente OAuth "Desktop" de Google Cloud | `scripts/google-oauth.js` | Google/YouTube OAuth |
 | `youtube-token.json` | Access + refresh token OAuth de Google | `scripts/google-oauth.js` → `scripts/upload-youtube.js` | YouTube Data API v3 (subida directa de Shorts) |
 | `cloudinary.json` | `cloud_name`, `api_key`, `api_secret` | `scripts/cloudinary-client.js` → `scripts/upload-cloudinary.js` | Cloudinary (host de videos para Buffer) |
+| `cloudinary.json` (mismo archivo, **otro uso desde 2026-12-05**) | `cloud_name`, `api_key`, `api_secret` | `pw/render-set-cloudinary-env.js` → env vars de **Render** (`CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET`) → backend `backend/src/services/cloudinary.ts` | Cloudinary como **CDN de fotos de la app** (eventos, productos, avatares). Misma cuenta que los videos ⇒ Mati quiere una **cuenta exclusiva** para la app: se cambia sólo el env var y se redesplega |
 
 Rutas de publicación en club-sincronica:
 - **YouTube** → directo vía API (OAuth). NO usa Buffer.
